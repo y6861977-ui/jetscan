@@ -131,6 +131,7 @@ Options:
 | `--fail-on <severity>` | with `--exit-code`: fail only on vulnerabilities this severe or worse |
 | `--exit-code` | exit `1` if something needs fixing, `2` if some packages could not be checked |
 | `--no-history` | skip git history (faster) |
+| `--fetch-branches` | secrets: `git fetch` every remote first, so branches that exist only on the server (single-branch clone, a teammate's unpulled branch) are scanned too (network; opt-in) |
 | `--offline` | dependencies: cached OSV results only |
 | `--no-cache` | dependencies: ask OSV again even if the cache is fresh |
 | `--max-size <KB>` | skip files larger than this (default 1024) |

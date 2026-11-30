@@ -1,7 +1,7 @@
 use jetscan::baseline::{Baseline, Hidden};
 use jetscan::deps::Severity;
 use jetscan::license::{self, Status};
-use jetscan::secrets::{machine, report, scan};
+use jetscan::secrets::{branches, machine, report, scan};
 use jetscan::{combined, deps, edition, hook, html, hygiene, sarif, sbom, ui};
 use std::path::{Path, PathBuf};
 
@@ -74,6 +74,9 @@ options:
   --verify         secrets: ask each key's own provider whether it works (network;
                    one read-only 'who am I' request per key, sent only to that provider)
   --staged         secrets: check only staged changes (what the next commit adds)
+  --fetch-branches secrets: before scanning history, `git fetch` every remote so branches
+                   that exist only on the server (single-branch clone, a teammate's branch
+                   you never pulled) are scanned too (network; off by default, opt-in)
   --max-size <KB>  skip files larger than this (default 1024)
   --offline        dependencies: cached OSV results only, no network
   --no-cache       dependencies: ask OSV again even if the cache is fresh
@@ -189,6 +192,7 @@ struct Args {
     json: bool,
     sarif: bool,
     staged: bool,
+    fetch_branches: bool,
     fix: bool,
     sbom: Option<String>,
     html: Option<PathBuf>,
@@ -210,7 +214,7 @@ fn allowed(cmd: Cmd, flag: &str) -> bool {
     match flag {
         "--json" | "--exit-code" => true,
         "--sarif" => cmd != Cmd::Machine,
-        "--staged" => cmd == Cmd::Secrets,
+        "--staged" | "--fetch-branches" => cmd == Cmd::Secrets,
         "--no-history" | "--max-size" | "--verify" => secrets,
         "--offline" | "--no-cache" => deps,
         "--deps" | "--depth" => cmd == Cmd::Machine,
@@ -229,6 +233,7 @@ fn parse(cmd: Cmd, args: &[String]) -> Result<Option<Args>, String> {
         json: false,
         sarif: false,
         staged: false,
+        fetch_branches: false,
         fix: false,
         sbom: None,
         html: None,
@@ -258,6 +263,7 @@ fn parse(cmd: Cmd, args: &[String]) -> Result<Option<Args>, String> {
             "--json" => a.json = true,
             "--sarif" => a.sarif = true,
             "--staged" => a.staged = true,
+            "--fetch-branches" => a.fetch_branches = true,
             "--fix" => a.fix = true,
             "--html" => {
                 let v = it.next().ok_or("--html needs a file path")?;
@@ -341,6 +347,12 @@ fn parse(cmd: Cmd, args: &[String]) -> Result<Option<Args>, String> {
     }
     if a.staged && a.write_baseline.is_some() {
         return Err("--write-baseline needs a full scan, not --staged".to_string());
+    }
+    if a.fetch_branches && a.staged {
+        return Err("--fetch-branches scans git history, not --staged changes".to_string());
+    }
+    if a.fetch_branches && !a.opts.history {
+        return Err("--fetch-branches has no effect with --no-history (nothing would scan the fetched branches)".to_string());
     }
     Ok(Some(a))
 }
@@ -544,10 +556,33 @@ fn run_scan(a: Args) -> i32 {
 }
 
 fn run_secrets(a: Args) -> i32 {
+    let root = root(&a);
+    // Opt-in, off by default: pull remote-only branches into refs/remotes so the history
+    // scan (`git log --all`) can see them. This is the only network step and prints a note.
+    // A failure (offline, no auth, no remote) is a warning, never a hard stop — we go on to
+    // scan whatever is local. Notes go to stderr so --json / --sarif stdout stays clean.
+    if a.fetch_branches {
+        eprintln!("Fetching remote branches (this reaches the network)…");
+        match branches::fetch_remote_branches(&root) {
+            Ok(done) => {
+                eprintln!(
+                    "  fetched from {} — branches that live only on the remote will be scanned",
+                    ui::sanitize_line(&done.fetched.join(", "))
+                );
+                for e in &done.errors {
+                    eprintln!("  ! {}", ui::sanitize_line(e));
+                }
+            }
+            Err(e) => eprintln!(
+                "! could not fetch remote branches: {}; scanning local refs only",
+                ui::sanitize_line(&e)
+            ),
+        }
+    }
     let rep = if a.staged {
-        scan::scan_staged(&root(&a))
+        scan::scan_staged(&root)
     } else {
-        scan::scan(&root(&a), &a.opts)
+        scan::scan(&root, &a.opts)
     };
     let mut rep = match rep {
         Ok(r) => r,
@@ -567,6 +602,17 @@ fn run_secrets(a: Args) -> i32 {
         print!("{}", report::render_text(&rep));
     }
     print_baseline_note(&note, !a.sarif && !a.json);
+    // Human output only, and only when we did not already fetch: nudge about remote-only
+    // branches we can tell are excluded (a single-branch clone), without a network call.
+    if !a.sarif
+        && !a.json
+        && !a.staged
+        && !a.fetch_branches
+        && a.opts.history
+        && let Some(hint) = branches::unfetched_hint(&root, &shown(&root))
+    {
+        eprintln!("{}", ui::sanitize_line(&hint));
+    }
     if a.exit_code && rep.actionable() > 0 {
         1
     } else {
@@ -817,6 +863,31 @@ mod tests {
         ] {
             assert_eq!(args(Cmd::Scan, free).paid_flag(), None, "{free:?}");
         }
+    }
+
+    #[test]
+    fn fetch_branches_is_a_free_secrets_only_flag() {
+        // Accepted on `secrets`, free (never a paid flag).
+        let a = args(Cmd::Secrets, &["--fetch-branches"]);
+        assert!(a.fetch_branches);
+        assert_eq!(a.paid_flag(), None);
+        // Rejected on other commands and in nonsensical combinations.
+        assert!(parse(Cmd::Scan, &["--fetch-branches".into()]).is_err());
+        assert!(parse(Cmd::Deps, &["--fetch-branches".into()]).is_err());
+        assert!(
+            parse(
+                Cmd::Secrets,
+                &["--fetch-branches".into(), "--staged".into()]
+            )
+            .is_err()
+        );
+        assert!(
+            parse(
+                Cmd::Secrets,
+                &["--fetch-branches".into(), "--no-history".into()]
+            )
+            .is_err()
+        );
     }
 
     #[test]

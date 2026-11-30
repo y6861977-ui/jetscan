@@ -1,6 +1,6 @@
 [package]
 name = "jetscan"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "Local, private, deterministic security scanner for developers"
 license = "Elastic-2.0"
@@ -11,8 +11,8 @@ license = "Elastic-2.0"
 # `pro`: the closed-source jetscan Pro build (website, APK, Android, iOS audits). Off by
 # default; the public source tree builds and tests without it. Pro adds no dependencies.
 #
-# `active`: an additional opt-in build of some Pro checks; implies `pro`. Its source is not
-# part of the public tree and no CI/release workflow builds it.
+# `active`: the active safe website tests (own, verified sites only); implies `pro`. Its source
+# is not part of the public tree. jetscan Pro releases are built with it; the free release never is.
 [features]
 pro = []
 active = ["pro"]

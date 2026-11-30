@@ -405,6 +405,7 @@ Useful options:
 | Option | What it does |
 |---|---|
 | `--no-history` | skip git history (faster) |
+| `--fetch-branches` | `git fetch` every remote first, so branches that live only on the server (single-branch clone, a teammate's branch you never pulled) are scanned too (network; off by default) |
 | `--staged` | check only staged changes, what the next commit adds (used by the hook) |
 | `--verify` | ask each key's own provider whether it still works (network, see below) |
 | `--max-size <KB>` | skip files larger than this (default 1024) |

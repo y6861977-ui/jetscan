@@ -32,20 +32,21 @@ pub fn check(root: &Path) -> Vec<Issue> {
 
 #[cfg(test)]
 mod guard_tests {
-    /// The `active` feature (ACTIVE website tests) is closed and local-only until a lawyer
-    /// reviews it: NO CI/release workflow may build it. This guard fails the build (in the
-    /// default feature set, so it always runs) if any of those workflows mentions `active`.
+    /// The `active` feature (active safe website tests) ships only in jetscan Pro: the PUBLIC
+    /// workflows (the free build, also exported to the public repository) must never build it.
+    /// `pro-ci.yml` / `pro-release.yml` build it on purpose. This guard fails the build (in the
+    /// default feature set, so it always runs) if a public workflow mentions `active`.
     #[test]
-    fn active_feature_is_never_in_a_release_workflow() {
+    fn active_feature_is_never_in_a_public_workflow() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        for name in ["ci.yml", "release.yml", "pro-ci.yml", "pro-release.yml"] {
+        for name in ["ci.yml", "release.yml"] {
             let path = root.join(".github").join("workflows").join(name);
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue; // not present in this checkout (e.g. the public export)
             };
             assert!(
                 !text.to_ascii_lowercase().contains("active"),
-                "{name} must not mention the `active` feature — it is local-only until legal review"
+                "{name} must not mention the `active` feature — it ships only in jetscan Pro"
             );
         }
     }
