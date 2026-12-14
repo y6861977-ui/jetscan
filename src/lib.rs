@@ -13,6 +13,9 @@ pub mod baseline;
 pub mod combined;
 pub mod deps;
 pub mod edition;
+#[cfg(feature = "pro")]
+#[rustfmt::skip] // Pro-only file: absent from the public export, so `cargo fmt` must not open it
+pub mod exe_audit;
 pub mod finding_v2;
 pub mod guide;
 pub mod hash;

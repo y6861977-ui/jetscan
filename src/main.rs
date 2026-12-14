@@ -34,12 +34,13 @@ jetscan Pro (alpha; see `<command> --help`):
        jetscan apk <file.apk>             Android APK static audit (nothing is run)
        jetscan android [path]             Android source project audit (Gradle, Kotlin/Java)
        jetscan ios [path]                 iOS source project audit (Xcode, Swift/Objective-C)
-       jetscan url <https://site>         passive check of a published website (browser-like GETs)";
+       jetscan url <https://site>         passive check of a published website (browser-like GETs)
+       jetscan exe <file.exe>             Windows PE static audit (mitigations, signing, secrets; nothing is run)";
 
 /// The free build points to jetscan Pro in one line.
 #[cfg(not(feature = "pro"))]
 const USAGE_PRO: &str = "
-jetscan Pro adds website source, live website (URL), APK, Android and iOS app audits: https://jetscan.jet.kim";
+jetscan Pro adds website source, live website (URL), APK, Windows .exe, Android and iOS app audits: https://jetscan.jet.kim";
 
 const USAGE_DETAILS: &str = "
 Secrets: API keys, tokens, private keys, .env passwords in files and git history.
@@ -825,7 +826,7 @@ mod tests {
             .stdin
             .take()
             .unwrap()
-            .write_all(b"12\nsecrets .\nnested answer\nexit\n0\n")
+            .write_all(b"13\nsecrets .\nnested answer\nexit\n0\n")
             .unwrap();
         let result = child.wait_with_output().unwrap();
         assert!(

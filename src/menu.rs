@@ -103,10 +103,10 @@ mod console;
 #[cfg(feature = "pro")]
 #[rustfmt::skip] // Pro-only file: absent from the public export, so `cargo fmt` must not open it
 mod pro;
-/// Stable in free and Pro builds; numbers 7-11 belong to Pro.
-const CONSOLE: &str = "12";
+/// Stable in free and Pro builds; numbers 7-12 belong to Pro.
+const CONSOLE: &str = "13";
 /// `jetscan guide`: the user guide in the browser. Stable in free and Pro builds.
-const GUIDE: &str = "13";
+const GUIDE: &str = "14";
 
 /// Whether `jetscan` without arguments should open the menu instead of printing usage.
 pub fn interactive() -> bool {
@@ -987,11 +987,11 @@ mod tests {
         }
         let found = items(&text);
         let keys: Vec<usize> = found.iter().map(|i| i.0).collect();
-        // The console is always 12, the guide 13; the free build has no items 7-11.
+        // The console is always 13, the guide 14; the free build has no items 7-12.
         let console: usize = CONSOLE.parse().unwrap();
         let guide: usize = GUIDE.parse().unwrap();
-        assert_eq!((console, guide), (12, 13));
-        let pro = if cfg!(feature = "pro") { 7..12 } else { 7..7 };
+        assert_eq!((console, guide), (13, 14));
+        let pro = if cfg!(feature = "pro") { 7..13 } else { 7..7 };
         let want: Vec<usize> = (1..=6)
             .chain([console, guide])
             .chain(pro)
@@ -1013,18 +1013,18 @@ mod tests {
         assert!(tools < at && at < pro, "{text}");
         let at = lines
             .iter()
-            .position(|l| l.contains("13   User guide — opens in your browser"))
+            .position(|l| l.contains("14   User guide — opens in your browser"))
             .unwrap();
         assert!(tools < at && at < pro, "{text}");
         assert!(
             lines[..tools]
                 .iter()
-                .any(|l| l.trim() == "New here? 13 opens the guide in your browser."),
+                .any(|l| l.trim() == "New here? 14 opens the guide in your browser."),
             "{text}"
         );
         assert!(found.iter().all(|i| i.1 == NUMBER + 3));
         let tags: Vec<usize> = found.iter().filter_map(|i| i.2).collect();
-        assert_eq!(tags.len(), if cfg!(feature = "pro") { 6 } else { 1 });
+        assert_eq!(tags.len(), if cfg!(feature = "pro") { 7 } else { 1 });
         assert!(tags.iter().all(|&c| c == tags[0]), "one alpha column");
         let quit = lines.iter().position(|l| l.trim() == "0   Quit").unwrap();
         assert_eq!(lines[quit - 1], "");
@@ -1263,7 +1263,7 @@ mod tests {
             ("4\n\n".into(), strings(&["machine"])),
             ("4\nyes\n".into(), strings(&["machine", "--deps"])),
             ("5\n".into(), strings(&["license"])),
-            ("13\n".into(), strings(&["guide"])),
+            ("14\n".into(), strings(&["guide"])),
         ];
         for (script, want) in cases {
             let (code, text, ran) = drive(&format!("{script}\n0\n"), &t.0, &mut |_| 0);

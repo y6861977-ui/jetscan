@@ -190,7 +190,7 @@ fn expiry_and_grace_follow_the_plan() {
     let text = entitlement_of(ProFeature::IosSource, &ended, 0)
         .paywall(ProFeature::IosSource)
         .unwrap();
-    assert!(text.contains("audit access ended on 2026-12-16"), "{text}");
+    assert!(text.contains("trial ended on 2026-12-16"), "{text}");
     let trial = checked(
         "JT-1",
         &Claims::trial(Area::Ios, 2),
@@ -327,7 +327,7 @@ fn describe_shows_plan_expiry_unlocks_and_never_the_key() {
     let today = "2026-11-20";
     let free = describe(&Checked::free(), 0).unwrap();
     assert!(
-        free.contains("jetscan Free") && free.contains("free trial"),
+        free.contains("jetscan Free") && free.contains("free 30-day Pro trial"),
         "{free}"
     );
 

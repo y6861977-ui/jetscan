@@ -47,6 +47,12 @@ pub const PRO_COMMANDS: &[(&str, &str)] = &[
         "a passive check of a published website (security headers, cookies, exposed .git/.env \
          files, source maps, server-side keys in its JavaScript; browser-like requests only)",
     ),
+    (
+        "exe",
+        "a static audit of a Windows executable (PE): missing exploit mitigations \
+         (ASLR/DEP/Control Flow Guard), whether it is signed, and secrets embedded in the \
+         binary; nothing is installed or run",
+    ),
 ];
 
 /// The notice for a Pro command typed into the free build; `None` for any other word.

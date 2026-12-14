@@ -392,7 +392,7 @@ Summary
 
 **Что находит**: ключи AWS, GitHub, GitLab, Slack (токены и вебхуки), Stripe, Google API,
 OpenAI, Anthropic, Hugging Face, Groq, Replicate, Perplexity, xAI, npm, PyPI, Telegram,
-Resend, SendGrid, Twilio, Mailgun, Discord, Shopify и DigitalOcean; приватные ключи
+Resend, SendGrid, Twilio, Mailgun, Discord, Shopify, DigitalOcean и секретные ключи Supabase; ключи крипто-кошельков (Ethereum/EVM, Solana, Bitcoin WIF, xprv), сид-фразы BIP-39 и RPC-ключи Infura/Alchemy; приватные ключи
 (PEM/PGP); пароли в URL; чувствительные значения в `.env`, `.npmrc`, `.pypirc`,
 `.git-credentials`, `.docker/config.json`; сохранённые пароли в файлах учётных данных вроде
 `.netrc`, `.pgpass` и в настройках FTP/SFTP-клиентов.

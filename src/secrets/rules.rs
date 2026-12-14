@@ -6,6 +6,8 @@ use super::code::{
     find_hardcoded_crypto_key, find_password_check,
 };
 use super::{Confidence, Hit, Rule, RuleInfo, Span};
+use crate::hash;
+use crate::secrets::bip39_wordlist::WORDS;
 use std::sync::OnceLock;
 
 /// Без каких литералов правило не может сработать на строке (T9.3, P1).
@@ -110,6 +112,45 @@ rules! {
         Triggers::any(&["://"]) },
     { "digitalocean-token", "DigitalOcean Token", High, find_digitalocean_token,
         Triggers::any(&["dop_v1_", "doo_v1_", "dor_v1_"]) },
+    // Секретный ключ Supabase нового формата: обходит RLS, место ему только на сервере.
+    // `sb_publishable_…` создан для браузера и находкой не является.
+    { "supabase-secret", "Supabase Secret Key", High, find_supabase_secret,
+        Triggers::any(&["sb_secret_"]) },
+    // Крипто-кошельки: ключи и сид-фразы. gitleaks/TruffleHog/GitHub secret scanning их
+    // пропускают (сверка рынка, 2026). Детект бесплатный — это «движок осведомлённости»;
+    // утёкший ключ кошелька нельзя отозвать, деньги уводят ботами за секунды.
+    { "evm-private-key", "EVM private key (0x)", High, find_evm_private_key,
+        Triggers::any(&["0x", "0X"]) },
+    // Голый 64-hex совпадает по форме с tx hash / keccak / storage slot: только рядом с
+    // ключевым словом, с энтропией и без web3-«шумовых» слов на строке.
+    { "evm-private-key-context", "EVM private key (bare hex)", Medium,
+        find_evm_private_key_context,
+        Triggers { literals: EVM_CONTEXT_WORDS, ignore_case: true, min_len: 64 } },
+    // Сид-фраза BIP-39: 12/24 слова из списка 2048 + верная контрольная сумма (near-proof
+    // настоящего кошелька). Литерала нет — правило работает на каждой строке от 47 байт.
+    { "crypto-seed-phrase", "Crypto wallet seed phrase (BIP-39)", High, find_seed_phrase,
+        Triggers { literals: &[], ignore_case: false, min_len: 47 } },
+    // Публичные тестовые мнемоники (Hardhat `test … junk`, `abandon … about`): не находка
+    // по деньгам, но стоит знать — info, не critical.
+    { "crypto-test-mnemonic", "Public test mnemonic", Low, find_test_mnemonic,
+        Triggers { literals: &["junk", "abandon", "about", "art"], ignore_case: true, min_len: 47 } },
+    // Keypair из Solana CLI / Phantom export: JSON-массив ровно из 64 чисел 0..=255.
+    { "solana-keypair", "Solana keypair (JSON byte array)", High, find_solana_keypair,
+        Triggers { literals: &["["], ignore_case: false, min_len: 0 } },
+    // Приватный ключ Solana (base58, 87–88): контекст + энтропия (чек-суммы в формате нет).
+    { "solana-private-key", "Solana private key (base58)", Medium, find_solana_private_key,
+        Triggers { literals: SOLANA_CONTEXT_WORDS, ignore_case: true, min_len: 0 } },
+    // RPC-ключ в URL: Infura `…infura.io/v3/<32 hex>`, Alchemy `…g.alchemy.com/v2/<key>`
+    // и API-ключ Alchemy `alch_`/`alcht_`.
+    { "infura-key", "Infura RPC project key", High, find_infura_key,
+        Triggers::any(&["infura.io/v3/", "infura.io/ws/v3/"]) },
+    { "alchemy-key", "Alchemy API key", High, find_alchemy_key,
+        Triggers::any(&["g.alchemy.com/v2/", "alch_", "alcht_"]) },
+    // Самопроверяемые по base58check (near-zero FP): Bitcoin WIF и HD master key xprv.
+    { "bitcoin-wif", "Bitcoin private key (WIF)", High, find_bitcoin_wif,
+        Triggers { literals: &[], ignore_case: false, min_len: 51 } },
+    { "hd-master-key", "HD wallet master key (xprv)", High, find_hd_master_key,
+        Triggers::any(&["xprv"]) },
     // Секреты, видные по коду, а не по формату (`code.rs`). В конце таблицы: правило провайдера
     // на том же значении остаётся первым.
     { "hardcoded-crypto-key", "Hardcoded signing or encryption key", Medium,
@@ -690,6 +731,472 @@ fn find_digitalocean_token(line: &str) -> Vec<Span> {
     sorted(spans)
 }
 
+/// Supabase: `sb_secret_` + тело в алфавите base64url (документация Supabase API keys; длина
+/// тела у настоящих ключей ~31). Минимум 20 и заглушки отсекаются, как в WEB-SUPABASE-005.
+fn find_supabase_secret(line: &str) -> Vec<Span> {
+    let mut spans = Vec::new();
+    add_variable_prefixed(line, "sb_secret_", 20, 512, is_urlsafe, &mut spans);
+    // Заглушку проверяем по телу без префикса (`sb_secret_xxxx…`), как WEB-SUPABASE-005.
+    spans.retain(|span| !is_placeholder(&line[span.start + "sb_secret_".len()..span.end]));
+    spans
+}
+
+// --- Крипто-кошельки --------------------------------------------------------
+// Классы, которые gitleaks/TruffleHog/GitHub secret scanning не ловят (сверка рынка 2026):
+// приватные ключи EVM/Solana/Bitcoin, сид-фразы BIP-39, RPC-ключи Infura/Alchemy.
+
+/// Слова-контекст: рядом с ними голый 64-hex — вероятный приватный ключ, а не хеш.
+const EVM_CONTEXT_WORDS: &[&str] = &[
+    "private", "privkey", "wallet", "signer", "mnemonic", "deployer", "secret",
+];
+/// Контекст для base58-ключа Solana.
+const SOLANA_CONTEXT_WORDS: &[&str] = &[
+    "solana", "keypair", "secret", "private", "wallet", "signer", "anchor",
+];
+/// Web3-шум: эти слова означают, что 64-hex — это хеш/слот/корень, а не ключ. Вето.
+const WEB3_VETO_WORDS: &[&str] = &[
+    "keccak",
+    "sha256",
+    "sha3",
+    "merkle",
+    "bytes32",
+    "calldata",
+    "slot",
+    "hash",
+    "digest",
+    "root",
+    "selector",
+    "commitment",
+    "nullifier",
+    "blockhash",
+    "txhash",
+    "txid",
+    "blocknumber",
+];
+/// Публичные тестовые мнемоники: деньгами не владеют, их репортит только `crypto-test-mnemonic`.
+const TEST_MNEMONICS: &[&str] = &[
+    "test test test test test test test test test test test junk",
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
+];
+
+fn mentions_any(lower_line: &str, words: &[&str]) -> bool {
+    words.iter().any(|word| lower_line.contains(word))
+}
+
+/// Сколько разных байтов в строке. Дёшево и без float: отсекает `0x0000…`, `dead`×16,
+/// `1111…` — у которых мало уникальных символов, в отличие от настоящего ключа.
+fn distinct_bytes(value: &str) -> usize {
+    let mut seen = [false; 256];
+    let mut count = 0;
+    for &byte in value.as_bytes() {
+        if !seen[byte as usize] {
+            seen[byte as usize] = true;
+            count += 1;
+        }
+    }
+    count
+}
+
+/// EVM private key: `0x` + ровно 64 hex. High. Вето по web3-шуму (tx hash, keccak,
+/// bytes32 — та же форма) и отсев низкоэнтропийных заглушек.
+fn find_evm_private_key(line: &str) -> Vec<Span> {
+    let lower = line.to_ascii_lowercase();
+    if mentions_any(&lower, WEB3_VETO_WORDS) {
+        return Vec::new();
+    }
+    let bytes = line.as_bytes();
+    let mut spans = Vec::new();
+    for prefix in ["0x", "0X"] {
+        for (start, _) in line.match_indices(prefix) {
+            if !left_boundary(line, start) {
+                continue;
+            }
+            let body_start = start + 2;
+            let end = body_start + 64;
+            let Some(body) = bytes.get(body_start..end) else {
+                continue;
+            };
+            if body.iter().copied().all(is_ascii_hex) && right_boundary_for(line, end, is_ascii_hex)
+            {
+                let hex = &line[body_start..end];
+                if distinct_bytes(hex) >= 8 && !is_placeholder(hex) {
+                    spans.push(Span { start, end });
+                }
+            }
+        }
+    }
+    sorted(spans)
+}
+
+/// Голый 64-hex как приватный ключ: только рядом с ключевым словом, с энтропией и без
+/// web3-шума. Та же форма, что tx hash, поэтому Medium и жёсткие ворота.
+fn find_evm_private_key_context(line: &str) -> Vec<Span> {
+    let lower = line.to_ascii_lowercase();
+    if !mentions_any(&lower, EVM_CONTEXT_WORDS) || mentions_any(&lower, WEB3_VETO_WORDS) {
+        return Vec::new();
+    }
+    let bytes = line.as_bytes();
+    let mut spans = Vec::new();
+    let mut start = 0;
+    while start < bytes.len() {
+        if is_ascii_hex(bytes[start]) && left_boundary(line, start) {
+            let end = ascii_run_end(bytes, start, is_ascii_hex);
+            if end - start == 64 && right_boundary(line, end) {
+                let hex = &line[start..end];
+                if distinct_bytes(hex) >= 10 && !is_placeholder(hex) {
+                    spans.push(Span { start, end });
+                }
+                start = end;
+                continue;
+            }
+            start = end.max(start + 1);
+            continue;
+        }
+        start += 1;
+    }
+    sorted(spans)
+}
+
+/// Все слова одного регистра (ASCII-строчные) в строке, как (начало, конец) в байтах.
+fn lowercase_words(line: &str) -> Vec<(usize, usize)> {
+    let bytes = line.as_bytes();
+    let mut words = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_lowercase() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_lowercase() {
+                i += 1;
+            }
+            words.push((start, i));
+        } else {
+            i += 1;
+        }
+    }
+    words
+}
+
+/// Индекс слова в списке BIP-39 (позиция = 11-битный код). `None` — слова нет в списке.
+fn bip39_index(word: &str) -> Option<usize> {
+    WORDS.binary_search(&word).ok()
+}
+
+/// Контрольная сумма BIP-39 верна: первые ENT/32 бит SHA-256(энтропии) совпадают с
+/// хвостовыми битами фразы. 12 слов → ENT=128, CS=4; 24 → ENT=256, CS=8.
+fn mnemonic_checksum_ok(words: &[&str]) -> bool {
+    let count = words.len();
+    if count != 12 && count != 24 {
+        return false;
+    }
+    let total_bits = count * 11;
+    let cs_bits = total_bits / 33;
+    let ent_bits = total_bits - cs_bits;
+    let mut bits: Vec<bool> = Vec::with_capacity(total_bits);
+    for word in words {
+        let Some(index) = bip39_index(word) else {
+            return false;
+        };
+        for shift in (0..11).rev() {
+            bits.push((index >> shift) & 1 == 1);
+        }
+    }
+    let mut entropy = vec![0u8; ent_bits / 8];
+    for (i, bit) in bits[..ent_bits].iter().enumerate() {
+        if *bit {
+            entropy[i / 8] |= 1 << (7 - (i % 8));
+        }
+    }
+    let digest = hash::sha256(&entropy);
+    (0..cs_bits).all(|i| {
+        let expected = (digest[i / 8] >> (7 - (i % 8))) & 1 == 1;
+        bits[ent_bits + i] == expected
+    })
+}
+
+fn is_test_mnemonic(phrase: &str) -> bool {
+    TEST_MNEMONICS.contains(&phrase)
+}
+
+/// Сид-фраза BIP-39: 12/24 слова из списка подряд (через пробелы) с верной контрольной
+/// суммой. Известные тестовые мнемоники отдаёт не сюда, а `crypto-test-mnemonic`.
+fn find_seed_phrase(line: &str) -> Vec<Span> {
+    let words = lowercase_words(line);
+    if words.len() < 12 {
+        return Vec::new();
+    }
+    let bytes = line.as_bytes();
+    // Соседние слова во фразе: между ними только пробелы/табы (не запятая, не кавычка).
+    let adjacent = |a_end: usize, b_start: usize| {
+        a_end < b_start
+            && bytes[a_end..b_start]
+                .iter()
+                .all(|&c| c == b' ' || c == b'\t')
+    };
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let mut j = i;
+        while j + 1 < words.len() && adjacent(words[j].1, words[j + 1].0) {
+            j += 1;
+        }
+        let run = &words[i..=j];
+        let mut k = 0;
+        while k < run.len() {
+            let mut consumed = 0;
+            for &len in &[24usize, 12usize] {
+                if k + len > run.len() {
+                    continue;
+                }
+                let window = &run[k..k + len];
+                let text: Vec<&str> = window.iter().map(|&(s, e)| &line[s..e]).collect();
+                if mnemonic_checksum_ok(&text) {
+                    let start = window[0].0;
+                    let end = window[len - 1].1;
+                    if !is_test_mnemonic(&line[start..end]) {
+                        spans.push(Span { start, end });
+                    }
+                    consumed = len;
+                    break;
+                }
+            }
+            k += consumed.max(1);
+        }
+        i = j + 1;
+    }
+    sorted(spans)
+}
+
+/// Известные публичные тестовые мнемоники — info, а не находка по деньгам.
+fn find_test_mnemonic(line: &str) -> Vec<Span> {
+    let mut spans = Vec::new();
+    for mnemonic in TEST_MNEMONICS {
+        let mut from = 0;
+        while let Some(rel) = line[from..].find(mnemonic) {
+            let start = from + rel;
+            let end = start + mnemonic.len();
+            if left_boundary(line, start) && right_boundary(line, end) {
+                spans.push(Span { start, end });
+            }
+            from = start + 1;
+        }
+    }
+    sorted(spans)
+}
+
+/// Keypair из Solana CLI (`id.json`) / экспорта Phantom: JSON-массив ровно из 64 чисел 0..=255.
+fn find_solana_keypair(line: &str) -> Vec<Span> {
+    let bytes = line.as_bytes();
+    let mut spans = Vec::new();
+    for (open, _) in line.match_indices('[') {
+        let mut i = open + 1;
+        let mut count = 0usize;
+        let mut ok = true;
+        loop {
+            while matches!(bytes.get(i), Some(b' ' | b'\t')) {
+                i += 1;
+            }
+            let num_start = i;
+            while matches!(bytes.get(i), Some(b) if b.is_ascii_digit()) {
+                i += 1;
+            }
+            if i == num_start {
+                ok = false;
+                break;
+            }
+            match line[num_start..i].parse::<u32>() {
+                Ok(value) if value <= 255 => count += 1,
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+            while matches!(bytes.get(i), Some(b' ' | b'\t')) {
+                i += 1;
+            }
+            match bytes.get(i) {
+                Some(b',') => i += 1,
+                Some(b']') => break,
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok && count == 64 && bytes.get(i) == Some(&b']') {
+            spans.push(Span {
+                start: open,
+                end: i + 1,
+            });
+        }
+    }
+    sorted(spans)
+}
+
+/// Приватный ключ Solana: base58, 87–88 символов (чек-суммы в формате нет) — контекст + энтропия.
+fn find_solana_private_key(line: &str) -> Vec<Span> {
+    let lower = line.to_ascii_lowercase();
+    if !mentions_any(&lower, SOLANA_CONTEXT_WORDS) {
+        return Vec::new();
+    }
+    let bytes = line.as_bytes();
+    let mut spans = Vec::new();
+    let mut start = 0;
+    while start < bytes.len() {
+        if is_base58(bytes[start]) && left_boundary(line, start) {
+            let end = ascii_run_end(bytes, start, is_base58);
+            if (87..=88).contains(&(end - start)) && right_boundary(line, end) {
+                let value = &line[start..end];
+                if distinct_bytes(value) >= 20 && !is_placeholder(value) {
+                    spans.push(Span { start, end });
+                }
+            }
+            start = end.max(start + 1);
+        } else {
+            start += 1;
+        }
+    }
+    sorted(spans)
+}
+
+/// Infura RPC: `…infura.io/v3/<32 hex>` (и `…/ws/v3/<32 hex>`) — ключ проекта.
+fn find_infura_key(line: &str) -> Vec<Span> {
+    let bytes = line.as_bytes();
+    let mut spans = Vec::new();
+    for marker in ["infura.io/v3/", "infura.io/ws/v3/"] {
+        for (at, _) in line.match_indices(marker) {
+            let key_start = at + marker.len();
+            let end = key_start + 32;
+            let Some(body) = bytes.get(key_start..end) else {
+                continue;
+            };
+            if body.iter().copied().all(is_ascii_hex)
+                && right_boundary_for(line, end, is_ascii_hex)
+                && !is_placeholder(&line[key_start..end])
+            {
+                spans.push(Span {
+                    start: key_start,
+                    end,
+                });
+            }
+        }
+    }
+    sorted(spans)
+}
+
+/// Alchemy: ключ в RPC-URL `…g.alchemy.com/v2/<key>` и API-ключ `alch_`/`alcht_`.
+fn find_alchemy_key(line: &str) -> Vec<Span> {
+    const MARKER: &str = "g.alchemy.com/v2/";
+    let bytes = line.as_bytes();
+    let mut spans = Vec::new();
+    for (at, _) in line.match_indices(MARKER) {
+        let key_start = at + MARKER.len();
+        let end = ascii_run_end(bytes, key_start, is_urlsafe);
+        let key = &line[key_start..end];
+        if (20..=64).contains(&key.len())
+            && distinct_bytes(key) >= 10
+            && right_boundary_for(line, end, is_urlsafe)
+            && !is_placeholder(key)
+        {
+            spans.push(Span {
+                start: key_start,
+                end,
+            });
+        }
+    }
+    add_variable_prefixed(line, "alcht_", 20, 120, is_urlsafe, &mut spans);
+    add_variable_prefixed(line, "alch_", 20, 120, is_urlsafe, &mut spans);
+    sorted(spans)
+}
+
+/// base58-декод (big-endian). Маленькие входы (≤112 символов), поэтому `insert(0, …)` ок.
+fn base58_decode(s: &str) -> Option<Vec<u8>> {
+    const ALPHABET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let mut out: Vec<u8> = Vec::new();
+    for ch in s.bytes() {
+        let mut carry = ALPHABET.iter().position(|&a| a == ch)? as u32;
+        for byte in out.iter_mut().rev() {
+            carry += u32::from(*byte) * 58;
+            *byte = (carry & 0xff) as u8;
+            carry >>= 8;
+        }
+        while carry > 0 {
+            out.insert(0, (carry & 0xff) as u8);
+            carry >>= 8;
+        }
+    }
+    for ch in s.bytes() {
+        if ch == b'1' {
+            out.insert(0, 0);
+        } else {
+            break;
+        }
+    }
+    Some(out)
+}
+
+/// base58check: декодирует и проверяет 4-байтовую контрольную сумму (двойной SHA-256),
+/// возвращает полезную нагрузку (версия + данные) без контрольной суммы.
+fn base58check_payload(s: &str) -> Option<Vec<u8>> {
+    let data = base58_decode(s)?;
+    if data.len() < 5 {
+        return None;
+    }
+    let (payload, checksum) = data.split_at(data.len() - 4);
+    let once = hash::sha256(payload);
+    let twice = hash::sha256(&once);
+    (twice[..4] == *checksum).then(|| payload.to_vec())
+}
+
+/// Bitcoin WIF: base58check, версия 0x80. `5` + 51 символ (несжатый) или `K`/`L` + 52
+/// (сжатый). Самопроверяемый контрольной суммой — near-zero FP.
+fn find_bitcoin_wif(line: &str) -> Vec<Span> {
+    let bytes = line.as_bytes();
+    let mut spans = Vec::new();
+    let mut start = 0;
+    while start < bytes.len() {
+        if matches!(bytes[start], b'5' | b'K' | b'L') && left_boundary(line, start) {
+            let end = ascii_run_end(bytes, start, is_base58);
+            let len = end - start;
+            let plausible = (bytes[start] == b'5' && len == 51)
+                || (matches!(bytes[start], b'K' | b'L') && len == 52);
+            if plausible
+                && right_boundary(line, end)
+                && let Some(payload) = base58check_payload(&line[start..end])
+                && payload.first() == Some(&0x80)
+                && matches!(payload.len(), 33 | 34)
+            {
+                spans.push(Span { start, end });
+            }
+            start = end.max(start + 1);
+        } else {
+            start += 1;
+        }
+    }
+    sorted(spans)
+}
+
+/// HD-кошелёк master key `xprv…`: base58check (111 символов), версия 0x0488ADE4.
+fn find_hd_master_key(line: &str) -> Vec<Span> {
+    let bytes = line.as_bytes();
+    let mut spans = Vec::new();
+    for (start, _) in line.match_indices("xprv") {
+        if !left_boundary(line, start) {
+            continue;
+        }
+        let end = ascii_run_end(bytes, start, is_base58);
+        if end - start == 111
+            && right_boundary(line, end)
+            && let Some(payload) = base58check_payload(&line[start..end])
+            && payload.len() >= 4
+            && payload[..4] == [0x04, 0x88, 0xAD, 0xE4]
+        {
+            spans.push(Span { start, end });
+        }
+    }
+    sorted(spans)
+}
+
 fn find_discord_bot_token(line: &str) -> Vec<Span> {
     let bytes = line.as_bytes();
     let mut spans = Vec::new();
@@ -1159,10 +1666,44 @@ mod tests {
                 "private-key",
                 "url-credentials",
                 "digitalocean-token",
+                "supabase-secret",
+                "evm-private-key",
+                "evm-private-key-context",
+                "crypto-seed-phrase",
+                "crypto-test-mnemonic",
+                "solana-keypair",
+                "solana-private-key",
+                "infura-key",
+                "alchemy-key",
+                "bitcoin-wif",
+                "hd-master-key",
                 "hardcoded-crypto-key",
                 "fallback-secret",
                 "hardcoded-password-check",
             ]
+        );
+    }
+
+    #[test]
+    fn supabase_secret_key_but_not_publishable() {
+        let key = format!("{}{}", "sb_secret_", "N7x_Qp2-Lm".repeat(3) + "R");
+        assert_detected(
+            "supabase-secret",
+            &format!("createClient(url, ~{key}~)").replace('~', "\""),
+            &key,
+        );
+        assert_detected(
+            "supabase-secret",
+            &format!("SUPABASE_SECRET_KEY={key}"),
+            &key,
+        );
+        // Ключ для браузера, короткое тело и заглушка — не находки.
+        let publishable = format!("{}{}", "sb_publishable_", "N7x_Qp2-Lm".repeat(3) + "R");
+        assert_not_detected("supabase-secret", &publishable);
+        assert_not_detected("supabase-secret", &format!("{}{}", "sb_secret_", "short"));
+        assert_not_detected(
+            "supabase-secret",
+            &format!("{}{}", "sb_secret_", "x".repeat(24)),
         );
     }
 
@@ -1857,6 +2398,164 @@ mod tests {
     }
 
     #[test]
+    fn evm_private_key_0x_examples() {
+        let hex = "0123456789abcdef".repeat(4);
+        let key = format!("0x{hex}");
+        assert_detected("evm-private-key", &format!("PRIVATE_KEY={key}"), &key);
+        assert_detected("evm-private-key", &format!("signer = '{key}'"), &key);
+        // Та же форма — tx hash / keccak / bytes32: вето по web3-шуму.
+        assert_not_detected("evm-private-key", &format!("bytes32 root = {key};"));
+        assert_not_detected("evm-private-key", &format!("const txHash = {key}"));
+        assert_not_detected("evm-private-key", &format!("keccak256 output {key}"));
+        // Низкоэнтропийные и неполные.
+        assert_not_detected("evm-private-key", &format!("k=0x{}", "0".repeat(64)));
+        assert_not_detected("evm-private-key", &format!("k=0x{}", "a".repeat(63)));
+        assert_not_detected("evm-private-key", &format!("k=0x{}g", "a".repeat(63)));
+    }
+
+    #[test]
+    fn evm_private_key_bare_hex_needs_context_and_entropy() {
+        let hex = "0123456789abcdef".repeat(4);
+        assert_detected(
+            "evm-private-key-context",
+            &format!("const walletKey = \"{hex}\""),
+            &hex,
+        );
+        assert_detected(
+            "evm-private-key-context",
+            &format!("deployer private key {hex}"),
+            &hex,
+        );
+        // Голый хеш без ключевого слова — не находка (это обычный tx hash / digest).
+        assert_not_detected("evm-private-key-context", &format!("const h = \"{hex}\""));
+        // Ключевое слово есть, но это keccak-выход — вето.
+        assert_not_detected(
+            "evm-private-key-context",
+            &format!("wallet merkle root {hex}"),
+        );
+        // Контекст есть, но значение низкоэнтропийное.
+        assert_not_detected(
+            "evm-private-key-context",
+            &format!("wallet private key {}", "a".repeat(64)),
+        );
+    }
+
+    #[test]
+    fn seed_phrase_valid_checksum_detected_test_mnemonic_is_info() {
+        let valid = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+        assert_detected(
+            "crypto-seed-phrase",
+            &format!("MNEMONIC=\"{valid}\""),
+            valid,
+        );
+        assert_detected("crypto-seed-phrase", valid, valid);
+        // Правильные слова, неверная контрольная сумма — не находка.
+        let bad = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon";
+        assert_not_detected("crypto-seed-phrase", bad);
+        // Публичная тестовая мнемоника Hardhat: не настоящий кошелёк → только как info.
+        let hardhat = "test test test test test test test test test test test junk";
+        assert_not_detected("crypto-seed-phrase", hardhat);
+        assert_detected("crypto-test-mnemonic", hardhat, hardhat);
+        let all_zero = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        assert_not_detected("crypto-seed-phrase", all_zero);
+        assert_detected("crypto-test-mnemonic", all_zero, all_zero);
+        // Не-слова из списка — не находка (обычная проза).
+        assert_not_detected(
+            "crypto-seed-phrase",
+            "the quick brown fox jumps over the lazy dog again and then",
+        );
+    }
+
+    #[test]
+    fn mnemonic_checksum_covers_12_and_24_words() {
+        // 24 слова: нулевая энтропия → последнее слово "art" (валидно), "abandon" — нет.
+        let valid24: Vec<&str> = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art".split(' ').collect();
+        assert!(mnemonic_checksum_ok(&valid24));
+        let bad24: Vec<&str> = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon".split(' ').collect();
+        assert!(!mnemonic_checksum_ok(&bad24));
+        // "zoo"×11 + "wrong" — официальный вектор «все единицы», валиден.
+        let ones: Vec<&str> = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+            .split(' ')
+            .collect();
+        assert!(mnemonic_checksum_ok(&ones));
+    }
+
+    #[test]
+    fn solana_keypair_json_examples() {
+        let nums: Vec<String> = (0..64).map(|i| ((i * 3 + 7) % 256).to_string()).collect();
+        let array = format!("[{}]", nums.join(","));
+        assert_detected("solana-keypair", &format!("const kp = {array};"), &array);
+        // Ровно 64 числа 0..=255; 63/65 и значение вне диапазона — не находка.
+        let short: Vec<String> = (0..63).map(|_| "1".to_string()).collect();
+        assert_not_detected("solana-keypair", &format!("[{}]", short.join(",")));
+        let long: Vec<String> = (0..65).map(|_| "1".to_string()).collect();
+        assert_not_detected("solana-keypair", &format!("[{}]", long.join(",")));
+        let over: Vec<String> = (0..64)
+            .map(|i| if i == 0 { "256" } else { "1" }.to_string())
+            .collect();
+        assert_not_detected("solana-keypair", &format!("[{}]", over.join(",")));
+    }
+
+    #[test]
+    fn solana_private_key_base58_examples() {
+        let alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+        let key = format!("{alphabet}{}", &alphabet[..30]); // 88 base58 chars
+        assert_detected(
+            "solana-private-key",
+            &format!("const SOLANA_SECRET_KEY = \"{key}\""),
+            &key,
+        );
+        // Без контекста Solana — 88 base58 слишком общее, не находка.
+        assert_not_detected("solana-private-key", &format!("const blob = \"{key}\""));
+        // Слишком короткий.
+        assert_not_detected(
+            "solana-private-key",
+            &format!("solana key {}", &alphabet[..50]),
+        );
+    }
+
+    #[test]
+    fn infura_and_alchemy_rpc_keys() {
+        let project = "0123456789abcdef0123456789abcdef";
+        assert_detected(
+            "infura-key",
+            &format!("https://mainnet.infura.io/v3/{project}"),
+            project,
+        );
+        assert_detected(
+            "infura-key",
+            &format!("wss://mainnet.infura.io/ws/v3/{project}"),
+            project,
+        );
+        assert_not_detected("infura-key", "https://mainnet.infura.io/v3/abc");
+
+        let akey = "AbCdEf0123GhIjKl4567";
+        assert_detected(
+            "alchemy-key",
+            &format!("https://eth-mainnet.g.alchemy.com/v2/{akey}"),
+            akey,
+        );
+        let api = format!("{}{}", "alch_", "Ab3xK9mQ2wL7pR4tN8vZ");
+        assert_detected("alchemy-key", &format!("ALCHEMY_API_KEY={api}"), &api);
+        assert_not_detected("alchemy-key", "https://eth-mainnet.g.alchemy.com/v2/short");
+    }
+
+    #[test]
+    fn bitcoin_wif_and_xprv_are_checksum_validated() {
+        // Публичные примеры из Bitcoin Wiki / BIP-32 test vector 1.
+        let wif = "5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ";
+        assert_detected("bitcoin-wif", &format!("priv = {wif}"), wif);
+        // Испортим один символ — контрольная сумма не сходится.
+        let bad_wif = "5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTK";
+        assert_not_detected("bitcoin-wif", &format!("priv = {bad_wif}"));
+
+        let xprv = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
+        assert_detected("hd-master-key", &format!("root = {xprv}"), xprv);
+        let bad_xprv = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHj";
+        assert_not_detected("hd-master-key", &format!("root = {bad_xprv}"));
+    }
+
+    #[test]
     fn placeholder_examples_are_recognized() {
         assert!(is_placeholder(&format!("{}{}", "AKIA", "IOSFODNN7EXAMPLE")));
         assert!(is_placeholder("xxxx"));
@@ -2029,6 +2728,12 @@ mod prefilter_tests {
             format_args!("{}{}", "B", "28BY".repeat(2)),
             "Ab9_".repeat(6)
         );
+        let base58_alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+        let solana_key = format!("{base58_alphabet}{}", &base58_alphabet[..30]);
+        let solana_keypair = {
+            let nums: Vec<String> = (0..64).map(|i| ((i * 3 + 7) % 256).to_string()).collect();
+            format!("[{}]", nums.join(","))
+        };
         vec![
             (
                 "aws-access-key",
@@ -2145,6 +2850,54 @@ mod prefilter_tests {
             (
                 "digitalocean-token",
                 format!("ключ='{}{}'", "dop_v1_", "0123456789aBcDeF".repeat(4)),
+            ),
+            (
+                "supabase-secret",
+                format!("SUPABASE_KEY={}{}", "sb_secret_", "aZ3_k9-Qw".repeat(4)),
+            ),
+            (
+                "evm-private-key",
+                format!("PRIVATE_KEY=0x{}", "0123456789abcdef".repeat(4)),
+            ),
+            (
+                "evm-private-key-context",
+                format!("wallet secret {}", "0123456789abcdef".repeat(4)),
+            ),
+            (
+                "crypto-seed-phrase",
+                "legal winner thank year wave sausage worth useful legal winner thank yellow"
+                    .to_string(),
+            ),
+            (
+                "crypto-test-mnemonic",
+                "test test test test test test test test test test test junk".to_string(),
+            ),
+            ("solana-keypair", solana_keypair.clone()),
+            (
+                "solana-private-key",
+                format!("const SOLANA_SECRET_KEY = \"{solana_key}\""),
+            ),
+            (
+                "infura-key",
+                format!(
+                    "https://mainnet.infura.io/v3/{}",
+                    "0123456789abcdef0123456789abcdef"
+                ),
+            ),
+            (
+                "alchemy-key",
+                format!(
+                    "https://eth-mainnet.g.alchemy.com/v2/{}",
+                    "AbCdEf0123GhIjKl4567"
+                ),
+            ),
+            (
+                "bitcoin-wif",
+                "5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ".to_string(),
+            ),
+            (
+                "hd-master-key",
+                "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi".to_string(),
             ),
             (
                 "hardcoded-crypto-key",

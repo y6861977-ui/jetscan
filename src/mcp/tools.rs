@@ -572,7 +572,7 @@ pub(super) mod tests {
     fn definitions_are_read_only_and_valid() {
         let list = list();
         let tools = list.as_array().unwrap();
-        assert_eq!(tools.len(), if cfg!(feature = "pro") { 9 } else { 4 });
+        assert_eq!(tools.len(), if cfg!(feature = "pro") { 10 } else { 4 });
         for t in tools {
             let name = t.get("name").and_then(Json::as_str).unwrap();
             assert!(name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));

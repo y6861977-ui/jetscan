@@ -1,15 +1,16 @@
 //! Что открывает ключ: единственное место, где решается, можно ли запустить
 //! платную проверку (CLI, меню и MCP зовут одну и ту же функцию).
 //!
-//! | тариф  | Pro-сканы (web, apk, android, ios, url) | CI-отчёты | льгота |
-//! |--------|------------------------------------------|-----------|--------|
-//! | teams  | все                                      | да        | 14 дн. |
-//! | pro    | все                                      | нет       | 14 дн. |
-//! | audit  | все, 30 дней                             | нет       | нет    |
-//! | trial  | только своя `area`, `scans` штук          | нет       | нет    |
+//! | тариф  | Pro-сканы (web, apk, android, ios, url, exe) | CI-отчёты | льгота |
+//! |--------|-----------------------------------------------|-----------|--------|
+//! | teams  | все                                           | да        | 14 дн. |
+//! | pro    | все                                           | нет       | 14 дн. |
+//! | audit  | все, 30 дней (бесплатный пробный месяц)        | нет       | нет    |
+//! | trial  | только своя `area`, `scans` штук (устарел)     | нет       | нет    |
 //!
 //! Pro (личный) не включает CI-отчёты: это то, за что платит компания (Teams).
-//! URL-аудит в пробный не входит: пробный — это ровно один сканер исходников/APK.
+//! Бесплатный пробный месяц — это план `audit` (все Pro-сканы, 30 дней). Старый
+//! метрический `trial` (один сканер, `scans` штук) больше не выпускается.
 //!
 //! Счётчик пробного — `~/.jetscan/trial-<id>.json` (или `JETSCAN_HOME`). Честный
 //! предел: удалённый файл обнуляет счётчик на этой машине (и в чистом CI-контейнере
@@ -35,16 +36,18 @@ pub enum ProFeature {
     AndroidSource,
     IosSource,
     UrlAudit,
+    ExeAudit,
     CiReports,
 }
 
 impl ProFeature {
-    pub const ALL: [ProFeature; 6] = [
+    pub const ALL: [ProFeature; 7] = [
         ProFeature::WebSource,
         ProFeature::Apk,
         ProFeature::AndroidSource,
         ProFeature::IosSource,
         ProFeature::UrlAudit,
+        ProFeature::ExeAudit,
         ProFeature::CiReports,
     ];
 
@@ -56,6 +59,7 @@ impl ProFeature {
             ProFeature::AndroidSource => "android",
             ProFeature::IosSource => "ios",
             ProFeature::UrlAudit => "url",
+            ProFeature::ExeAudit => "exe",
             ProFeature::CiReports => "ci",
         }
     }
@@ -67,7 +71,7 @@ impl ProFeature {
             ProFeature::Apk => Some(Area::Apk),
             ProFeature::AndroidSource => Some(Area::Android),
             ProFeature::IosSource => Some(Area::Ios),
-            ProFeature::UrlAudit | ProFeature::CiReports => None,
+            ProFeature::UrlAudit | ProFeature::ExeAudit | ProFeature::CiReports => None,
         }
     }
 
@@ -81,6 +85,7 @@ impl ProFeature {
             }
             ProFeature::IosSource => "A static security audit of an iOS app's source project",
             ProFeature::UrlAudit => "A security audit of a live web address",
+            ProFeature::ExeAudit => "A static security audit of a Windows executable (PE)",
             ProFeature::CiReports => "CI reports (--sarif, --sbom, --baseline)",
         }
     }
@@ -196,8 +201,7 @@ pub fn entitlement_of(feature: ProFeature, checked: &Checked, trial_used: u32) -
         }
         Status::Expired { license, .. } => {
             let verb = match claims.map(|c| c.plan) {
-                Some(Plan::Trial) => "trial ended",
-                Some(Plan::Audit) => "audit access ended",
+                Some(Plan::Trial | Plan::Audit) => "trial ended",
                 _ => "license expired",
             };
             return deny(format!(
@@ -416,8 +420,8 @@ fn unlocks(c: &Claims) -> String {
                       iOS). CI reports (--sarif, --sbom, --baseline) are part of jetscan Teams."
             .to_string(),
         Plan::Audit => "Unlocks: every Pro scan (web source, live website URL, APK, Android, \
-                        iOS) until the date above; intended for one project. CI reports are \
-                        part of jetscan Teams."
+                        iOS, Windows .exe) until the date above — your free jetscan Pro trial. \
+                        CI reports are part of jetscan Teams."
             .to_string(),
         Plan::Trial => format!(
             "Unlocks: the {} scan only (the live website URL check is not in the trial). \
@@ -452,9 +456,10 @@ pub fn describe(checked: &Checked, trial_used: u32) -> Result<String, String> {
             return Ok(format!(
                 "jetscan Free — no license key (JETSCAN_LICENSE or ~/.jetscan/license).\n\
                  Every free scan works without a key. Pro scans (web source, live website \
-                 URL, APK, Android, iOS) need jetscan Pro, a one-time audit or a free trial \
-                 (one scanner, a few scans); --sarif, --sbom and --baseline need jetscan Teams.\n\
-                 Pro, trial and Teams: {SITE}"
+                 URL, APK, Android, iOS, Windows .exe) need jetscan Pro — or a free 30-day \
+                 Pro trial (every Pro scan, no card); --sarif, --sbom and --baseline need \
+                 jetscan Teams.\n\
+                 Free trial, Pro and Teams: {SITE}"
             ));
         }
         (Status::Invalid(reason), _) => {

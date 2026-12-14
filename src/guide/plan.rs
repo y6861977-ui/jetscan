@@ -125,7 +125,7 @@ impl YourPlan {
         self.unlocked.contains(&feature)
     }
 
-    /// The plan's name: Free, Trial (web), One-time audit, Pro, Teams.
+    /// The plan's name: Free, Trial (web), Pro trial, Pro, Teams.
     pub fn name(&self, lang: Lang) -> String {
         let ru = lang == Lang::Ru;
         match self.kind {
@@ -133,8 +133,8 @@ impl YourPlan {
             Kind::Free => "Free".to_string(),
             Kind::Trial(area) if ru => format!("Пробный ({})", area.as_str()),
             Kind::Trial(area) => format!("Trial ({})", area.as_str()),
-            Kind::Audit if ru => "Разовый аудит".to_string(),
-            Kind::Audit => "One-time audit".to_string(),
+            Kind::Audit if ru => "Пробный месяц Pro".to_string(),
+            Kind::Audit => "Pro trial".to_string(),
             Kind::Pro => "Pro".to_string(),
             Kind::Teams => "Teams".to_string(),
         }
@@ -275,6 +275,8 @@ fn label(feature: ProFeature, lang: Lang) -> &'static str {
         ProFeature::IosSource => "the iOS source audit (`ios`)",
         ProFeature::UrlAudit if ru => "проверка живого сайта (`url`)",
         ProFeature::UrlAudit => "the live website check (`url`)",
+        ProFeature::ExeAudit if ru => "статический аудит Windows-exe (`exe`)",
+        ProFeature::ExeAudit => "the Windows executable audit (`exe`)",
         ProFeature::CiReports if ru => "CI-отчёты (`--sarif`, `--sbom`, `--baseline`)",
         ProFeature::CiReports => "the CI reports (`--sarif`, `--sbom`, `--baseline`)",
     }
@@ -291,6 +293,7 @@ fn what(feature: ProFeature, lang: Lang) -> &'static str {
         ProFeature::AndroidSource => "Статический аудит исходников Android-приложения",
         ProFeature::IosSource => "Статический аудит исходников iOS-приложения",
         ProFeature::UrlAudit => "Проверка безопасности опубликованного сайта по адресу",
+        ProFeature::ExeAudit => "Статический аудит безопасности Windows-исполняемого файла (PE)",
         ProFeature::CiReports => "CI-отчёты (--sarif, --sbom, --baseline)",
     }
 }
@@ -312,34 +315,21 @@ fn stub(features: &[ProFeature], lang: Lang) -> String {
             "The CI reports (`--sarif`, `--sbom`, `--baseline`) are part of jetscan Teams. Get a \
              key at <{SITE}>; it is checked on this computer, nothing is sent."
         ),
-        [f] => match f.area() {
-            Some(area) if ru => format!(
-                "{}. Нужен jetscan Pro, разовый аудит или бесплатная проба для `{}`: <{SITE}>.",
-                what(*f, lang),
-                area.as_str()
-            ),
-            Some(area) => format!(
-                "{}. It needs jetscan Pro, a one-time audit or a free trial for `{}`: <{SITE}>.",
-                what(*f, lang),
-                area.as_str()
-            ),
-            None if ru => format!(
-                "{}. Нужен jetscan Pro или разовый аудит (в бесплатную пробу не входит): <{SITE}>.",
-                what(*f, lang)
-            ),
-            None => format!(
-                "{}. It needs jetscan Pro or a one-time audit (the free trial does not include \
-                 it): <{SITE}>.",
-                what(*f, lang)
-            ),
-        },
+        [f] if ru => format!(
+            "{}. Нужен jetscan Pro или бесплатный пробный месяц Pro: <{SITE}>.",
+            what(*f, lang)
+        ),
+        [f] => format!(
+            "{}. It needs jetscan Pro or a free 30-day Pro trial: <{SITE}>.",
+            what(*f, lang)
+        ),
         _ if ru => format!(
-            "Эта часть — об аудитах jetscan Pro. Нужен jetscan Pro, разовый аудит или \
-             бесплатная проба: <{SITE}>."
+            "Эта часть — об аудитах jetscan Pro. Нужен jetscan Pro или бесплатный пробный \
+             месяц Pro: <{SITE}>."
         ),
         _ => format!(
-            "This part is about the jetscan Pro audits. It needs jetscan Pro, a one-time audit \
-             or a free trial: <{SITE}>."
+            "This part is about the jetscan Pro audits. It needs jetscan Pro or a free 30-day \
+             Pro trial: <{SITE}>."
         ),
     };
     format!("> {lead} {body}")
@@ -519,7 +509,7 @@ mod tests {
         assert!(
             text.contains(
                 "A security audit of a live web address. It needs jetscan Pro or a \
-                           one-time audit (the free trial does not include it)"
+                           free 30-day Pro trial"
             ),
             "{text}"
         );
@@ -530,7 +520,7 @@ mod tests {
         );
         let free = tailor(MD, Lang::En, &YourPlan::of(&Checked::free(), 0, true));
         assert!(
-            free.contains("a free trial for `web`: <https://jetscan.jet.kim>"),
+            free.contains("a free 30-day Pro trial: <https://jetscan.jet.kim>"),
             "{free}"
         );
         assert!(free.contains("This part is about the jetscan Pro audits"));

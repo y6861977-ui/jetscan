@@ -388,7 +388,7 @@ control codes.
 
 **What it detects**: AWS, GitHub, GitLab, Slack (tokens and webhooks), Stripe, Google API,
 OpenAI, Anthropic, Hugging Face, Groq, Replicate, Perplexity, xAI, npm, PyPI, Telegram,
-Resend, SendGrid, Twilio, Mailgun, Discord, Shopify and DigitalOcean keys; private keys (PEM/PGP); passwords in URLs; sensitive
+Resend, SendGrid, Twilio, Mailgun, Discord, Shopify, DigitalOcean and Supabase secret keys; crypto wallet keys (Ethereum/EVM, Solana, Bitcoin WIF, xprv), BIP-39 seed phrases and Infura/Alchemy RPC keys; private keys (PEM/PGP); passwords in URLs; sensitive
 keys in `.env`, `.npmrc`, `.pypirc`, `.git-credentials`, `.docker/config.json`; stored
 passwords in credential files such as `.netrc` and `.pgpass` and FTP/SFTP client configs.
 

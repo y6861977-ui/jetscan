@@ -236,7 +236,7 @@ fn legacy_session_runs_every_free_tool() {
         ]
     );
     // The free build has no other tools; jetscan Pro lists its own after these (mcp/pro.rs).
-    assert_eq!(names.len(), if cfg!(feature = "pro") { 9 } else { 4 });
+    assert_eq!(names.len(), if cfg!(feature = "pro") { 10 } else { 4 });
 
     let (err, text, structured) = tool(&msgs, 2);
     assert!(!err && !structured, "{text}");

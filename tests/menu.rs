@@ -114,7 +114,7 @@ fn secrets_scan_from_the_menu() {
 }
 
 /// The console keeps the same number in free and Pro builds.
-const CONSOLE: &str = "12";
+const CONSOLE: &str = "13";
 
 #[test]
 fn the_console_runs_jetscan_commands_in_this_process_and_nothing_else() {
@@ -294,7 +294,7 @@ fn resolve_applies_and_verifies_after_yes() {
 }
 
 /// The user guide keeps the same number in free and Pro builds.
-const GUIDE: &str = "13";
+const GUIDE: &str = "14";
 
 /// The guide pages `jetscan guide` wrote under `home`.
 fn guide_pages(home: &Path) -> Vec<PathBuf> {
@@ -305,16 +305,16 @@ fn guide_pages(home: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn item_13_writes_the_guide_and_says_where() {
+fn item_14_writes_the_guide_and_says_where() {
     let t = Temp::new("guide");
     let (code, out, err) = jetscan(&["menu"], &t.0, &format!("{GUIDE}\n\n0\n"));
     assert_eq!(code, 0, "{out}\n{err}");
     assert!(
-        out.contains("New here? 13 opens the guide in your browser."),
+        out.contains("New here? 14 opens the guide in your browser."),
         "{out}"
     );
     assert!(
-        out.contains("    13   User guide — opens in your browser, works offline"),
+        out.contains("    14   User guide — opens in your browser, works offline"),
         "{out}"
     );
     assert!(out.contains("Running: jetscan guide"), "{out}");
