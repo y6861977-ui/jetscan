@@ -22,8 +22,9 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: macos-latest, target: x86_64-apple-darwin }
+          # Both macOS targets build on one arm64 runner (x86_64 is cross-compiled):
+          # asking for a second macos-latest runner often fails on GitHub capacity.
+          - { os: macos-latest, target: aarch64-apple-darwin, target2: x86_64-apple-darwin }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -37,6 +38,7 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target "${{ matrix.target }}"
           rustup default "$RUST_TOOLCHAIN"
+          for t in ${{ matrix.target2 }}; do rustup target add "$t"; done
       - name: musl tools
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
@@ -49,21 +51,25 @@ jobs:
         run: |
           # Пути раннера не должны попасть в бинарник.
           export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=. --remap-path-prefix=$HOME=~"
-          cargo build --locked --release --target ${{ matrix.target }}
+          for t in ${{ matrix.target }} ${{ matrix.target2 }}; do
+            cargo build --locked --release --target "$t"
+          done
       - name: package
         shell: bash
         run: |
-          name="jetscan-$GITHUB_REF_NAME-${{ matrix.target }}"
-          mkdir -p "dist/$name"
-          cp README.md LICENSE NOTICE "dist/$name/"
-          if [[ "${{ matrix.target }}" == *windows* ]]; then
-            cp "target/${{ matrix.target }}/release/jetscan.exe" "dist/$name/"
-            (cd dist && 7z a -tzip "$name.zip" "$name" >/dev/null)
-          else
-            cp "target/${{ matrix.target }}/release/jetscan" "dist/$name/"
-            tar -C dist -czf "dist/$name.tar.gz" "$name"
-          fi
-          rm -rf "dist/$name"
+          for t in ${{ matrix.target }} ${{ matrix.target2 }}; do
+            name="jetscan-$GITHUB_REF_NAME-$t"
+            mkdir -p "dist/$name"
+            cp README.md LICENSE NOTICE "dist/$name/"
+            if [[ "$t" == *windows* ]]; then
+              cp "target/$t/release/jetscan.exe" "dist/$name/"
+              (cd dist && 7z a -tzip "$name.zip" "$name" >/dev/null)
+            else
+              cp "target/$t/release/jetscan" "dist/$name/"
+              tar -C dist -czf "dist/$name.tar.gz" "$name"
+            fi
+            rm -rf "dist/$name"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
