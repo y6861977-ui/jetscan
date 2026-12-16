@@ -8,7 +8,7 @@
 Scan for leaked secrets, vulnerable dependencies and risky CI workflows — locally.
 No source-code upload. No account, no mandatory cloud.
 
-- **Leaked secrets** in files and git history: API keys, tokens, private keys, `.env` passwords.
+- **Leaked secrets** in files and git history: API keys, tokens, Supabase keys, crypto-wallet keys and seed phrases, private keys, `.env` passwords.
 - **Known vulnerabilities** in dependencies (lockfiles checked against [OSV.dev](https://osv.dev)).
 - **What `npm install` will run**: packages with install scripts and their exact commands.
 - **GitHub Actions workflows** that an outsider can exploit: PR titles and branch names expanded
@@ -152,9 +152,11 @@ The report never contains a full secret — only a mask (`ghp_****…a1b2`) and 
 terminal.
 
 Detected: AWS, GitHub, GitLab, Slack (tokens and webhooks), Stripe, Google API, OpenAI,
-Anthropic, npm, PyPI, Telegram, Resend, SendGrid, Twilio, Mailgun, Discord, Shopify,
+Anthropic, Supabase, npm, PyPI, Telegram, Resend, SendGrid, Twilio, Mailgun, Discord, Shopify,
 private keys (PEM/PGP), passwords in URLs, sensitive keys in `.env`, `.npmrc`, `.pypirc`,
 `.git-credentials`, `.docker/config.json`.
+Crypto wallets, all local: private keys (EVM, Solana, Bitcoin WIF), BIP-39 seed phrases,
+HD master keys, and Infura and Alchemy keys.
 Also secrets visible from the code itself: a key passed as a string into a crypto call
 (`createHmac`, `jwt.sign`, `SecretKeySpec`, ...), a hardcoded fallback for a secret environment
 variable (`process.env.JWT_SECRET || "…"`), and, with low confidence, a password compared with a
@@ -511,8 +513,8 @@ for the dependency check (ships with Windows 10+, macOS and most Linux distribut
 
 ## Status
 
-Early (0.3). Tests run in CI on Windows, Linux and macOS. `resolve` is alpha (see above).
-Known limits:
+0.7. Secrets, dependencies and GitHub Actions are stable; `resolve` is alpha (see above).
+Tests run in CI on Windows, Linux and macOS. Known limits:
 
 - Lockfile parsers are strict by design (a file they don't fully understand is "not
   checked"); they were verified on real lockfiles of cargo, kubernetes, react, yarn, jest,
